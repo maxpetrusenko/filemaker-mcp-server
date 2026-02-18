@@ -1082,17 +1082,23 @@ export class FileMakerMCP {
                 // DEBUG: Log that error handling is being executed
                 fs.writeFileSync('/tmp/filemaker-error-handler.log', `Error handler called for tool ${name}`, 'utf8');
                 // DEBUG: Log the raw error to see its structure
+                // Note: error.response is an Axios response object with circular refs (ClientRequest <-> IncomingMessage)
+                // Only extract serializable parts to avoid "Converting circular structure to JSON" errors
                 const errorLog = {
                     timestamp: new Date().toISOString(),
                     toolName: name,
                     errorType: typeof error,
                     errorMessage: error.message,
-                    errorResponse: error.response,
                     errorData: error.response?.data,
                     errorStatus: error.response?.status,
-                    errorKeys: Object.keys(error)
+                    errorKeys: error && typeof error === 'object' ? Object.keys(error) : []
                 };
-                fs.writeFileSync('/tmp/filemaker-error-debug.log', JSON.stringify(errorLog, null, 2), 'utf8');
+                try {
+                    fs.writeFileSync('/tmp/filemaker-error-debug.log', JSON.stringify(errorLog, null, 2), 'utf8');
+                }
+                catch (logError) {
+                    fs.writeFileSync('/tmp/filemaker-error-debug.log', `Failed to serialize error: ${error.message}`, 'utf8');
+                }
                 // IMPROVED ERROR HANDLING: Capture both HTTP response and FileMaker error details
                 let errorDetails = {
                     message: error.message || 'Unknown error',
@@ -1131,12 +1137,18 @@ export class FileMakerMCP {
     }
     async findRecords(args) {
         const { layout, query = {}, limit = 100, offset = 1 } = args;
-        const findRequest = {
-            query: Object.keys(query).length > 0 ? [query] : [],
-            limit,
-            offset,
-        };
-        const response = await this.client.post(`/layouts/${layout}/_find`, findRequest);
+        let response;
+        if (Object.keys(query).length > 0) {
+            // Use _find endpoint when a query is provided
+            const findRequest = { query: [query], limit, offset };
+            response = await this.client.post(`/layouts/${layout}/_find`, findRequest);
+        }
+        else {
+            // Use GET records endpoint when no query — _find rejects empty query arrays
+            response = await this.client.get(`/layouts/${layout}/records`, {
+                params: { _limit: limit, _offset: offset }
+            });
+        }
         return {
             content: [
                 {
@@ -1282,16 +1294,21 @@ export class FileMakerMCP {
         }
         catch (error) {
             // DEBUG: Write error details to file to see if this code is being executed
+            // Note: error.response is an Axios response object with circular refs — only extract serializable parts
             const errorLog = {
                 timestamp: new Date().toISOString(),
                 errorType: typeof error,
                 errorMessage: error.message,
-                errorResponse: error.response,
                 errorData: error.response?.data,
                 errorStatus: error.response?.status,
-                errorKeys: Object.keys(error)
+                errorKeys: error && typeof error === 'object' ? Object.keys(error) : []
             };
-            fs.writeFileSync('/tmp/filemaker-error-debug.log', JSON.stringify(errorLog, null, 2), 'utf8');
+            try {
+                fs.writeFileSync('/tmp/filemaker-error-debug.log', JSON.stringify(errorLog, null, 2), 'utf8');
+            }
+            catch (logError) {
+                fs.writeFileSync('/tmp/filemaker-error-debug.log', `Failed to serialize error: ${error.message}`, 'utf8');
+            }
             // Handle error directly in the tool method
             let errorDetails = {
                 message: error.message || 'Unknown error',
