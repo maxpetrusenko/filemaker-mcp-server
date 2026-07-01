@@ -1,574 +1,180 @@
-# FileMaker MCP Server v2.5.10
+# FileMaker MCP Server
 
-A comprehensive Model Context Protocol (MCP) server for FileMaker Data API integration, providing intelligent tools for database discovery, analysis, and management.
+Production MCP bridge that lets AI tools inspect and operate FileMaker databases through the FileMaker Data API.
 
-## 🚀 Features
+## What This Proves
 
-### **Phase 1: Core Discovery Tools**
-- **`fm_list_layouts`** - List all layouts in the database
-- **`fm_list_scripts`** - List all scripts in the database  
-- **`fm_discover_hidden_scripts`** - Discover hidden scripts not visible in standard list
-- **`fm_get_record_count`** - Get total record count for any layout
-- **`fm_list_value_lists`** - List value lists (requires script approach)
+- Practical AI tooling integration: Claude Desktop or any MCP client can discover FileMaker layouts, scripts, schema, record counts, and records through typed tool contracts.
+- Legacy system bridge: a Node.js/TypeScript MCP server wraps FileMaker Data API sessions, find/create/update/delete calls, script execution, metadata, bulk operations, and defensive error messages.
+- Operator-ready packaging: local `npx`, Docker, Docker Compose, TypeScript build, Jest smoke gate, and environment-only auth with no secrets committed.
 
-### **Phase 2: Advanced Analysis Tools**
-- **`fm_analyze_portal_data`** - Analyze portal fields and relationships for performance insights
-- **`fm_get_field_metadata`** - Get detailed metadata for all fields in a layout
-- **`fm_search_across_fields`** - Search for specific text across multiple fields
-- **`fm_analyze_performance`** - Analyze database performance and identify bottlenecks
+![FileMaker MCP bridge architecture](docs/assets/filemaker-mcp-bridge.svg)
 
-### **Phase 3: Global Search & Advanced Discovery**
-- **`fm_global_search_fields`** - Search for fields across all layouts in the database
-- **`fm_global_search_data`** - Search for data across multiple layouts simultaneously
-- **`fm_export_ddr`** - Export Database Design Report for comprehensive analysis
-- **`fm_analyze_relationships`** - Analyze relationships between tables and identify foreign keys
+## Fast Run
 
-### **Core Data Operations**
-- **`fm_find_records`** - Find records using FileMaker Data API find syntax
-- **`fm_create_record`** - Create new records
-- **`fm_update_record`** - Update existing records
-- **`fm_delete_record`** - Delete records
-- **`fm_execute_script`** - Execute FileMaker scripts
-- **`fm_get_layout_metadata`** - Get layout structure and field information
+```bash
+npm install
+npm run build
 
-## 📦 Installation
+FILEMAKER_HOST="https://filemaker.example.com" \
+FILEMAKER_DATABASE="ExampleCRM" \
+FILEMAKER_USERNAME="api-reader" \
+FILEMAKER_PASSWORD="use-a-secret-manager" \
+npm start
+```
 
-### **Option 1: Direct Installation (Recommended)**
+The server runs over stdio for MCP clients. It does not expose your FileMaker credentials to the model as prompts; credentials stay in the process environment or MCP client config.
 
-#### For Claude Desktop
-1. Add to your MCP configuration:
+## Demo
+
+Install directly in Claude Desktop, Cursor, or another MCP client:
+
 ```json
 {
   "mcpServers": {
     "filemaker": {
       "command": "npx",
-      "args": [
-        "-y",
-        "@maxpetrusenko/filemaker-mcp-server@latest"
-      ],
+      "args": ["-y", "@maxpetrusenko/filemaker-mcp-server@latest"],
       "env": {
-        "FILEMAKER_HOST": "https://your-filemaker-server.com",
-        "FILEMAKER_DATABASE": "your-database-name",
-        "FILEMAKER_USERNAME": "your-username",
-        "FILEMAKER_PASSWORD": "your-password"
+        "FILEMAKER_HOST": "https://filemaker.example.com",
+        "FILEMAKER_DATABASE": "ExampleCRM",
+        "FILEMAKER_USERNAME": "api-reader",
+        "FILEMAKER_PASSWORD": "stored-outside-git"
       }
     }
   }
 }
 ```
 
-#### For Development
-```bash
-# Clone the repository
-git clone https://github.com/maxpetrusenko/filemaker-mcp-server.git
-cd filemaker-mcp-server
+High-signal prompts to run from the MCP client:
 
-# Install dependencies
-npm install
+```text
+List FileMaker layouts, then get field metadata and record counts for the Customer and Invoice layouts.
 
-# Build the project
-npm run build
+Find active customer records in the Customer layout where Status is Active. Return only Company, Email, and UpdatedAt.
 
-# Run locally with environment variables
-FILEMAKER_HOST="https://your-filemaker-server.com" \
-FILEMAKER_DATABASE="your-database-name" \
-FILEMAKER_USERNAME="your-username" \
-FILEMAKER_PASSWORD="your-password" \
-npm start
+List scripts, discover hidden scripts, then explain which scripts look safe to execute for read-only reporting.
 ```
 
-### **Option 2: Docker Installation**
+Expected tool path:
 
-#### Build and Run with Docker
+```text
+fm_list_layouts
+fm_get_field_metadata {"layout":"Customer"}
+fm_get_record_count {"layout":"Customer"}
+fm_list_scripts
+fm_discover_hidden_scripts
+fm_find_records {"layout":"Customer","query":{"Status":"Active"},"limit":10}
+```
+
+More reproducible demo notes: [docs/demo.md](docs/demo.md).
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Client["AI client\nClaude Desktop, Cursor, Codex"] --> MCP["FileMaker MCP Server\nstdio transport"]
+  MCP --> Auth["Session auth\n/fmi/data/v1/databases/:db/sessions"]
+  MCP --> Tools["MCP tools\nCRUD, discovery, scripts, metadata"]
+  Tools --> API["FileMaker Data API"]
+  API --> DB["FileMaker Server\nlayouts, records, scripts"]
+  Tools --> OptionalGit["Optional Git export\nlayout/script snapshots"]
+  MCP --> Runtime["Runtime gates\nTypeScript, Jest, Docker"]
+```
+
+Request lifecycle:
+
+1. MCP client starts the server with FileMaker host, database, username, and password in environment variables.
+2. The model requests available tools through MCP `tools/list`.
+3. The user asks for a database task, for example schema discovery or record count analysis.
+4. The server authenticates against the FileMaker Data API and stores the session token in memory.
+5. The chosen tool calls the FileMaker Data API endpoint for layouts, scripts, metadata, records, or script execution.
+6. The server returns structured JSON/text back through MCP.
+7. Optional Git tools can export FileMaker components into a repo for diff and version review.
+
+## Core Workflows
+
+| Workflow | Tools | What an AI assistant can do |
+| --- | --- | --- |
+| Database discovery | `fm_list_layouts`, `fm_list_scripts`, `fm_discover_hidden_scripts`, `fm_list_value_lists` | Build a map of a FileMaker solution before touching data. |
+| Schema and metadata | `fm_get_layout_metadata`, `fm_get_field_metadata`, `fm_global_search_fields` | Explain fields, portals, relationships, and layout-specific data shape. |
+| Record counts and search | `fm_get_record_count`, `fm_find_records`, `fm_search_across_fields`, `fm_global_search_data` | Size tables, inspect data, and answer operational questions. |
+| Script operations | `fm_execute_script`, `fm_discover_hidden_scripts` | Run named scripts when the operator grants permission. |
+| Data API operations | `fm_create_record`, `fm_update_record`, `fm_delete_record`, `fm_api_batch_operations`, `fm_api_paginated_query`, `fm_api_bulk_import`, `fm_api_bulk_export`, `fm_api_data_sync` | Move from read-only discovery to controlled write or sync flows. |
+| Performance and debug | `fm_analyze_performance`, `fm_analyze_portal_data`, `fm_debug_*`, `fm_api_performance_monitor`, `fm_api_rate_limit_handler`, `fm_api_cache_management` | Diagnose slow layouts, script risk, and Data API behavior. |
+| Version control bridge | `fm_git_export_layout`, `fm_git_export_script`, `fm_git_status`, `fm_git_diff`, `fm_git_commit_changes`, `fm_git_push_changes`, `fm_git_pull_changes` | Snapshot FileMaker artifacts into Git for reviewable change history. |
+
+## Safe Auth Setup
+
+Use a FileMaker account scoped for the job. For exploration demos, prefer a read-only privilege set that can access only the layouts and scripts needed.
+
+Required variables:
+
+| Variable | Required | Purpose |
+| --- | --- | --- |
+| `FILEMAKER_HOST` | yes | FileMaker Server base URL, for example `https://filemaker.example.com`. |
+| `FILEMAKER_DATABASE` | yes | Hosted database name. |
+| `FILEMAKER_USERNAME` | yes | FileMaker Data API user. |
+| `FILEMAKER_PASSWORD` | yes | Password loaded from your MCP client, shell, Docker secret, or secret manager. |
+| `FILEMAKER_GIT_REPO_PATH` | no | Local repo path for optional FileMaker layout/script export tools. |
+
+Do not put real passwords in README examples, screenshots, prompts, or committed config files.
+
+## Docker
+
 ```bash
-# Build the Docker image
 docker build -t filemaker-mcp-server .
 
-# Run with environment variables
 docker run -it --rm \
-  -e FILEMAKER_HOST="https://your-filemaker-server.com" \
-  -e FILEMAKER_DATABASE="your-database-name" \
-  -e FILEMAKER_USERNAME="your-username" \
-  -e FILEMAKER_PASSWORD="your-password" \
+  -e FILEMAKER_HOST="https://filemaker.example.com" \
+  -e FILEMAKER_DATABASE="ExampleCRM" \
+  -e FILEMAKER_USERNAME="api-reader" \
+  -e FILEMAKER_PASSWORD="use-a-secret-manager" \
   filemaker-mcp-server
 ```
 
-#### Docker Compose (Recommended for Production)
-Create a `docker-compose.yml` file:
-```yaml
-version: '3.8'
-services:
-  filemaker-mcp:
-    build: .
-    environment:
-      - FILEMAKER_HOST=https://your-filemaker-server.com
-      - FILEMAKER_DATABASE=your-database-name
-      - FILEMAKER_USERNAME=your-username
-      - FILEMAKER_PASSWORD=your-password
-    ports:
-      - "3000:3000"
-    restart: unless-stopped
-    volumes:
-      - ./logs:/app/logs
-```
+Docker Compose reads the same environment variables:
 
-Run with:
 ```bash
-docker-compose up -d
+FILEMAKER_HOST="https://filemaker.example.com" \
+FILEMAKER_DATABASE="ExampleCRM" \
+FILEMAKER_USERNAME="api-reader" \
+FILEMAKER_PASSWORD="use-a-secret-manager" \
+docker compose up --build
 ```
 
-## 🔧 Configuration
+## Development
 
-### Environment Variables
-
-| Variable | Description | Required | Example |
-|----------|-------------|----------|---------|
-| `FILEMAKER_HOST` | FileMaker server URL | Yes | `https://your-server.com` |
-| `FILEMAKER_DATABASE` | Database name | Yes | `my-database` |
-| `FILEMAKER_USERNAME` | Username for authentication | Yes | `API` |
-| `FILEMAKER_PASSWORD` | Password for authentication | Yes | `your-password` |
-
-### Claude Desktop Configuration
-
-Add this to your Claude Desktop MCP configuration file:
-
-**macOS/Linux**: `~/.config/claude-desktop/mcp-servers.json`
-**Windows**: `%APPDATA%\claude-desktop\mcp-servers.json`
-
-```json
-{
-  "mcpServers": {
-    "filemaker": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "@maxpetrusenko/filemaker-mcp-server@latest"
-      ],
-      "env": {
-        "FILEMAKER_HOST": "https://your-filemaker-server.com",
-        "FILEMAKER_DATABASE": "your-database-name",
-        "FILEMAKER_USERNAME": "your-username",
-        "FILEMAKER_PASSWORD": "your-password"
-      }
-    }
-  }
-}
-```
-
-## 🛠️ Tool Reference
-
-### Discovery Tools
-
-#### `fm_list_layouts`
-Lists all layouts in the FileMaker database.
-```json
-{
-  "name": "fm_list_layouts",
-  "description": "List all layouts in the FileMaker database",
-  "inputSchema": {
-    "type": "object",
-    "properties": {},
-    "required": []
-  }
-}
-```
-
-#### `fm_list_scripts`
-Lists all scripts in the FileMaker database.
-```json
-{
-  "name": "fm_list_scripts", 
-  "description": "List all scripts in the FileMaker database",
-  "inputSchema": {
-    "type": "object",
-    "properties": {},
-    "required": []
-  }
-}
-```
-
-#### `fm_discover_hidden_scripts`
-Discovers hidden scripts that exist but are not visible in the standard script list.
-```json
-{
-  "name": "fm_discover_hidden_scripts",
-  "description": "Discover hidden scripts that exist but are not visible in the standard script list",
-  "inputSchema": {
-    "type": "object",
-    "properties": {},
-    "required": []
-  }
-}
-```
-
-#### `fm_get_record_count`
-Gets the total number of records in a specified layout.
-```json
-{
-  "name": "fm_get_record_count",
-  "description": "Get the total number of records in a specified layout",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" }
-    },
-    "required": ["layout"]
-  }
-}
-```
-
-### Analysis Tools
-
-#### `fm_analyze_portal_data`
-Analyzes portal fields and their relationships for performance insights.
-```json
-{
-  "name": "fm_analyze_portal_data",
-  "description": "Analyze portal fields and their relationships for performance insights",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name to analyze" }
-    },
-    "required": ["layout"]
-  }
-}
-```
-
-#### `fm_get_field_metadata`
-Gets detailed metadata for all fields in a layout.
-```json
-{
-  "name": "fm_get_field_metadata",
-  "description": "Get detailed metadata for all fields in a layout",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" }
-    },
-    "required": ["layout"]
-  }
-}
-```
-
-#### `fm_search_across_fields`
-Searches for specific text across multiple fields in a layout.
-```json
-{
-  "name": "fm_search_across_fields",
-  "description": "Search for specific text across multiple fields in a layout",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" },
-      "searchText": { "type": "string", "description": "Text to search for" },
-      "fields": { "type": "array", "items": { "type": "string" }, "description": "Fields to search in" }
-    },
-    "required": ["layout", "searchText"]
-  }
-}
-```
-
-#### `fm_analyze_performance`
-Analyzes database performance and identifies potential bottlenecks.
-```json
-{
-  "name": "fm_analyze_performance",
-  "description": "Analyze database performance and identify potential bottlenecks",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout to analyze" },
-      "operation": { "type": "string", "enum": ["find", "sort", "portal"], "description": "Operation type to analyze" }
-    },
-    "required": ["layout"]
-  }
-}
-```
-
-### Global Search & Discovery Tools
-
-#### `fm_global_search_fields`
-Search for fields across all layouts in the database.
-```json
-{
-  "name": "fm_global_search_fields",
-  "description": "Search for fields across all layouts in the database",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "searchText": { "type": "string", "description": "Text to search for in field names" },
-      "fieldType": { "type": "string", "enum": ["text", "number", "date", "calculation", "summary", "portal", "all"], "description": "Filter by field type" }
-    },
-    "required": ["searchText"]
-  }
-}
-```
-
-#### `fm_global_search_data`
-Search for data across multiple layouts simultaneously.
-```json
-{
-  "name": "fm_global_search_data",
-  "description": "Search for data across multiple layouts simultaneously",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "searchText": { "type": "string", "description": "Text to search for in data" },
-      "layouts": { "type": "array", "items": { "type": "string" }, "description": "Specific layouts to search (empty for all)" },
-      "limit": { "type": "number", "description": "Maximum results per layout" }
-    },
-    "required": ["searchText"]
-  }
-}
-```
-
-#### `fm_export_ddr`
-Export Database Design Report for comprehensive analysis.
-```json
-{
-  "name": "fm_export_ddr",
-  "description": "Export Database Design Report for comprehensive analysis",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "format": { "type": "string", "enum": ["json", "xml", "html"], "description": "Export format" },
-      "includeScripts": { "type": "boolean", "description": "Include script information" },
-      "includeLayouts": { "type": "boolean", "description": "Include layout information" }
-    },
-    "required": []
-  }
-}
-```
-
-#### `fm_analyze_relationships`
-Analyze relationships between tables and identify foreign keys.
-```json
-{
-  "name": "fm_analyze_relationships",
-  "description": "Analyze relationships between tables and identify foreign keys",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout to analyze" },
-      "includeDetails": { "type": "boolean", "description": "Include detailed relationship information" }
-    },
-    "required": ["layout"]
-  }
-}
-```
-
-### Data Operations
-
-#### `fm_find_records`
-Find records using FileMaker Data API find syntax.
-```json
-{
-  "name": "fm_find_records",
-  "description": "Find records using FileMaker Data API find syntax",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" },
-      "query": { "type": "array", "items": { "type": "object" }, "description": "Find query array" },
-      "limit": { "type": "number", "description": "Maximum number of records to return" },
-      "offset": { "type": "number", "description": "Number of records to skip" }
-    },
-    "required": ["layout", "query"]
-  }
-}
-```
-
-#### `fm_create_record`
-Create a new record in the specified layout.
-```json
-{
-  "name": "fm_create_record",
-  "description": "Create a new record in the specified layout",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" },
-      "fieldData": { "type": "object", "description": "Field data to insert" }
-    },
-    "required": ["layout", "fieldData"]
-  }
-}
-```
-
-#### `fm_update_record`
-Update an existing record.
-```json
-{
-  "name": "fm_update_record",
-  "description": "Update an existing record",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" },
-      "recordId": { "type": "number", "description": "Record ID to update" },
-      "fieldData": { "type": "object", "description": "Field data to update" }
-    },
-    "required": ["layout", "recordId", "fieldData"]
-  }
-}
-```
-
-#### `fm_delete_record`
-Delete a record from the database.
-```json
-{
-  "name": "fm_delete_record",
-  "description": "Delete a record from the database",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" },
-      "recordId": { "type": "number", "description": "Record ID to delete" }
-    },
-    "required": ["layout", "recordId"]
-  }
-}
-```
-
-#### `fm_execute_script`
-Execute a FileMaker script.
-```json
-{
-  "name": "fm_execute_script",
-  "description": "Execute a FileMaker script",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "script": { "type": "string", "description": "Script name to execute" },
-      "parameters": { "type": "string", "description": "Script parameters" }
-    },
-    "required": ["script"]
-  }
-}
-```
-
-#### `fm_get_layout_metadata`
-Get layout structure and field information.
-```json
-{
-  "name": "fm_get_layout_metadata",
-  "description": "Get layout structure and field information",
-  "inputSchema": {
-    "type": "object",
-    "properties": {
-      "layout": { "type": "string", "description": "Layout name" }
-    },
-    "required": ["layout"]
-  }
-}
-```
-
-## 🧪 Testing
-
-### Local Testing
 ```bash
-# Test with environment variables
-FILEMAKER_HOST="https://your-filemaker-server.com" \
-FILEMAKER_DATABASE="your-database-name" \
-FILEMAKER_USERNAME="your-username" \
-FILEMAKER_PASSWORD="your-password" \
-npm test
-```
-
-### Docker Testing
-```bash
-# Test Docker build
-docker build -t filemaker-mcp-test .
-
-# Test Docker run
-docker run -it --rm \
-  -e FILEMAKER_HOST="https://your-filemaker-server.com" \
-  -e FILEMAKER_DATABASE="your-database-name" \
-  -e FILEMAKER_USERNAME="your-username" \
-  -e FILEMAKER_PASSWORD="your-password" \
-  filemaker-mcp-test
-```
-
-## 🔍 Troubleshooting
-
-### Common Issues
-
-1. **"Server disconnected" error in Claude Desktop**
-   - Ensure environment variables are correctly set
-   - Check FileMaker server connectivity
-   - Verify database name and credentials
-
-2. **"Layout is missing" error**
-   - Verify layout name exists in the database
-   - Check case sensitivity of layout names
-
-3. **"Circular JSON structure" error**
-   - This has been fixed in v2.5.10
-   - Update to the latest version
-
-4. **Global search returns 0 matches**
-   - Check field names for exact matches
-   - Verify search text case sensitivity
-   - Check debug logs in `/tmp/filemaker-global-search-debug.log`
-
-### Log Files
-The server creates log files in `/tmp/` directory:
-- `/tmp/filemaker-mcp.log` - General server logs
-- `/tmp/filemaker-global-search-debug.log` - Global search debugging
-- `/tmp/filemaker-method-called.log` - Method call tracking
-
-## 📝 Development
-
-### Project Structure
-```
-filemaker-mcp-server/
-├── src/
-│   ├── filemaker-mcp.ts    # Main MCP server implementation
-│   └── index.ts           # Entry point
-├── dist/                  # Compiled JavaScript
-├── Dockerfile            # Docker configuration
-├── docker-compose.yml    # Docker Compose configuration
-├── package.json          # Node.js dependencies
-└── README.md            # This file
-```
-
-### Building
-```bash
-# Install dependencies
 npm install
-
-# Build TypeScript
 npm run build
-
-# Run tests
 npm test
-
-# Start development server
-npm start
 ```
 
-### Contributing
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+Package scripts:
 
-## 📄 License
+| Command | Purpose |
+| --- | --- |
+| `npm run build` | Compile TypeScript to `dist/`. |
+| `npm start` | Run the built MCP server over stdio. |
+| `npm run dev` | Run `src/index.ts` through `ts-node`. |
+| `npm test` | Run Jest. Current config allows a smoke pass when no tests exist. |
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+## Evidence
 
-## 🤝 Support
+- Demo script: [docs/demo.md](docs/demo.md)
+- Bridge visual: [docs/assets/filemaker-mcp-bridge.svg](docs/assets/filemaker-mcp-bridge.svg)
+- Runtime entrypoint: `src/index.ts`
+- Main MCP implementation: `src/filemaker-mcp.ts`
+- Docker package: `Dockerfile`, `docker-compose.yml`
+- TypeScript/Jest setup: `package.json`, `tsconfig.json`, `jest.config.js`
 
-For support and questions:
-- Create an issue on GitHub
-- Check the troubleshooting section above
-- Review the log files for detailed error information
+## Tradeoffs
 
-## 🔄 Version History
+- The MCP server is stdio-first, which fits desktop AI tools. The Dockerfile exposes port `3000` for future web transport work, but current MCP operation does not require an HTTP server.
+- The best first demo is read-only discovery. Write tools exist, but operators should use least-privilege FileMaker accounts and explicit approval before create/update/delete or script execution.
+- Jest currently provides a smoke gate through `--passWithNoTests`; production hardening should add regression tests around tool schemas, auth failures, and Data API request builders.
 
-- **v2.5.10** - Fixed circular JSON structure, added hidden script discovery, improved error handling
-- **v2.5.9** - Fixed read-only file system issues, improved logging
-- **v2.5.8** - Fixed MCP SDK compatibility and package structure
-- **v2.5.0** - Initial release with comprehensive FileMaker Data API integration
+## License
+
+MIT
