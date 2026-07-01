@@ -8,6 +8,10 @@ Production MCP bridge that lets AI tools inspect and operate FileMaker databases
 - Legacy system bridge: a Node.js/TypeScript MCP server wraps FileMaker Data API sessions, find/create/update/delete calls, script execution, metadata, bulk operations, and defensive error messages.
 - Operator-ready packaging: local `npx`, Docker, Docker Compose, TypeScript build, Jest smoke gate, and environment-only auth with no secrets committed.
 
+![FileMaker MCP Server workflow](docs/assets/filemaker-mcp-server-workflow-poster.png)
+
+[Watch the 8-second workflow video](docs/assets/filemaker-mcp-server-workflow.mp4)
+
 ![FileMaker MCP bridge architecture](docs/assets/filemaker-mcp-bridge.svg)
 
 ## Fast Run
@@ -163,7 +167,8 @@ Package scripts:
 ## Evidence
 
 - Demo script: [docs/demo.md](docs/demo.md)
-- Bridge visual: [docs/assets/filemaker-mcp-bridge.svg](docs/assets/filemaker-mcp-bridge.svg)
+- Workflow poster: [docs/assets/filemaker-mcp-server-workflow-poster.png](docs/assets/filemaker-mcp-server-workflow-poster.png)
+- Workflow video: [docs/assets/filemaker-mcp-server-workflow.mp4](docs/assets/filemaker-mcp-server-workflow.mp4)
 - Runtime entrypoint: `src/index.ts`
 - Main MCP implementation: `src/filemaker-mcp.ts`
 - Docker package: `Dockerfile`, `docker-compose.yml`
