@@ -3,7 +3,9 @@
 test-files/
 node_modules/
 .cursor/
-.github/
+.github/*
+!.github/workflows/
+!.github/workflows/*.yml
 .vscode/
 
 # Package archives (keep only latest)
